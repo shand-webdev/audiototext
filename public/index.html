@@ -98,6 +98,14 @@
       e.preventDefault();
       const fileInput = document.getElementById("audioFile");
       if (!fileInput.files.length) return;
+      if (fileInput.files[0].size > 5.5 * 1024 * 1024) {
+        metaText.textContent = "Error";
+        transcriptText.textContent = "File exceeds Netlify's ~6 MB upload limit. For larger/longer recordings, use the Python server (app.py) locally or on Render/Railway.";
+        transcriptText.classList.add("error");
+        copyBtn.style.display = "none";
+        resultBox.classList.add("visible");
+        return;
+      }
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Transcribing...";
@@ -107,13 +115,18 @@
       try {
         const data = new FormData(form);
         const res = await fetch("/.netlify/functions/transcribe", { method: "POST", body: data });
-        const payload = await res.json();
+        const rawText = await res.text();
+        let payload = {};
+        try { payload = rawText ? JSON.parse(rawText) : {}; } catch {}
         if (!res.ok) {
+          if (res.status === 413) {
+            throw new Error("File is too large for Netlify's 6 MB limit. Use app.py locally or on Render/Railway for larger recordings.");
+          }
           if (res.status === 402 || payload.code === "insufficient_quota_error") {
             document.getElementById("creditDot").classList.add("exhausted");
             document.getElementById("creditStatus").textContent = "Credits: Exhausted (402) — Top up required";
           }
-          throw new Error(payload.error || "Transcription failed");
+          throw new Error(payload.error || `Request failed (${res.status})`);
         }
 
         const lang = payload.language_code ? `Detected: ${payload.language_code}` : "Done";
