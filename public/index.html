@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sarvam Speech-to-Text</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { max-width: 680px; margin: 2rem auto; padding: 0 1.25rem; line-height: 1.5; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.65rem 1rem; margin-bottom: 1.5rem; border: 1px solid rgba(128,128,128,0.3); border-radius: 8px; font-size: 0.88rem; }
+    .badge { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; display: inline-block; }
+    .dot.exhausted { background: #dc2626; }
+    .topbar a { color: #3b82f6; text-decoration: none; font-weight: 500; }
+    .topbar a:hover { text-decoration: underline; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+    p.sub { color: gray; margin-top: 0; margin-bottom: 1.5rem; font-size: 0.95rem; }
+    form { display: grid; gap: 1rem; padding: 1.25rem; border: 1px solid rgba(128,128,128,0.3); border-radius: 10px; }
+    label { display: grid; gap: 0.35rem; font-weight: 600; font-size: 0.9rem; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    input[type="file"], select, button { font: inherit; padding: 0.55rem 0.75rem; border-radius: 6px; border: 1px solid rgba(128,128,128,0.4); }
+    button { cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; border: none; padding: 0.7rem 1rem; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .result { margin-top: 1.5rem; padding: 1.25rem; border: 1px solid rgba(128,128,128,0.3); border-radius: 10px; display: none; }
+    .result.visible { display: block; }
+    .meta { font-size: 0.85rem; color: gray; margin-bottom: 0.5rem; display: flex; justify-content: space-between; align-items: center; }
+    pre { white-space: pre-wrap; word-wrap: break-word; margin: 0; font-family: inherit; font-size: 1rem; }
+    .error { color: #dc2626; font-weight: 600; }
+    .copy-btn { background: transparent; color: inherit; border: 1px solid rgba(128,128,128,0.4); padding: 0.25rem 0.6rem; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="badge">
+      <span class="dot" id="creditDot"></span>
+      <span id="creditStatus">Credits: Active (exact balance in dashboard)</span>
+    </span>
+    <a href="https://dashboard.sarvam.ai" target="_blank" rel="noopener noreferrer">Check Credits in Sarvam Dashboard &rarr;</a>
+  </div>
+
+  <h1>Sarvam Speech-to-Text</h1>
+  <p class="sub">Upload an audio file (WAV, MP3, M4A, OGG, FLAC, WebM — up to 30s / 6 MB) to transcribe via Sarvam AI.</p>
+
+  <form id="uploadForm">
+    <label>
+      Audio file
+      <input type="file" id="audioFile" name="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm,.aac" required />
+    </label>
+    <div class="row">
+      <label>
+        Mode
+        <select name="mode" id="mode">
+          <option value="transcribe" selected>Transcribe (original language)</option>
+          <option value="translate">Translate (to English)</option>
+          <option value="codemix">Codemix (e.g. Hinglish)</option>
+          <option value="verbatim">Verbatim</option>
+          <option value="translit">Transliterate (Latin script)</option>
+        </select>
+      </label>
+      <label>
+        Language
+        <select name="language_code" id="language_code">
+          <option value="unknown" selected>Auto-detect</option>
+          <option value="en-IN">English (en-IN)</option>
+          <option value="hi-IN">Hindi (hi-IN)</option>
+          <option value="bn-IN">Bengali (bn-IN)</option>
+          <option value="ta-IN">Tamil (ta-IN)</option>
+          <option value="te-IN">Telugu (te-IN)</option>
+          <option value="kn-IN">Kannada (kn-IN)</option>
+          <option value="ml-IN">Malayalam (ml-IN)</option>
+          <option value="mr-IN">Marathi (mr-IN)</option>
+          <option value="gu-IN">Gujarati (gu-IN)</option>
+          <option value="pa-IN">Punjabi (pa-IN)</option>
+          <option value="od-IN">Odia (od-IN)</option>
+        </select>
+      </label>
+    </div>
+    <button type="submit" id="submitBtn">Transcribe Audio</button>
+  </form>
+
+  <div class="result" id="resultBox">
+    <div class="meta">
+      <span id="metaText"></span>
+      <button type="button" class="copy-btn" id="copyBtn">Copy</button>
+    </div>
+    <pre id="transcriptText"></pre>
+  </div>
+
+  <script>
+    const form = document.getElementById("uploadForm");
+    const submitBtn = document.getElementById("submitBtn");
+    const resultBox = document.getElementById("resultBox");
+    const metaText = document.getElementById("metaText");
+    const transcriptText = document.getElementById("transcriptText");
+    const copyBtn = document.getElementById("copyBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fileInput = document.getElementById("audioFile");
+      if (!fileInput.files.length) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Transcribing...";
+      resultBox.classList.remove("visible");
+      transcriptText.classList.remove("error");
+
+      try {
+        const data = new FormData(form);
+        const res = await fetch("/.netlify/functions/transcribe", { method: "POST", body: data });
+        const payload = await res.json();
+        if (!res.ok) {
+          if (res.status === 402 || payload.code === "insufficient_quota_error") {
+            document.getElementById("creditDot").classList.add("exhausted");
+            document.getElementById("creditStatus").textContent = "Credits: Exhausted (402) — Top up required";
+          }
+          throw new Error(payload.error || "Transcription failed");
+        }
+
+        const lang = payload.language_code ? `Detected: ${payload.language_code}` : "Done";
+        metaText.textContent = `${lang} | Request: ${payload.request_id || "-"}`;
+        transcriptText.textContent = payload.transcript || "(empty transcript)";
+        copyBtn.style.display = payload.transcript ? "inline-block" : "none";
+      } catch (err) {
+        metaText.textContent = "Error";
+        transcriptText.textContent = err.message;
+        transcriptText.classList.add("error");
+        copyBtn.style.display = "none";
+      } finally {
+        resultBox.classList.add("visible");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Transcribe Audio";
+      }
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(transcriptText.textContent);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => (copyBtn.textContent = "Copy"), 1500);
+    });
+  </script>
+</body>
+</html>
